@@ -5,10 +5,11 @@
 import { readFile, writeFile } from "fs/promises";
 
 export class Persistence {
-  constructor({ employeesPath, shiftsPath, assignmentsPath }) {
+  constructor({ employeesPath, shiftsPath, assignmentsPath, configPath }) {
     this.employeesPath = employeesPath;
     this.shiftsPath = shiftsPath;
     this.assignmentsPath = assignmentsPath;
+    this.configPath = configPath;
   }
 
   async readJsonArray(filePath) {     // reads a JSON array from file
@@ -59,6 +60,11 @@ export class Persistence {
   }
 
   // -------- Shifts --------
+
+  async listShifts() {                     // returns array of shift objects; empty array if none
+    return await this.readJsonArray(this.shiftsPath);
+  }
+  
   async findShiftById(shiftId) {        // returns shift object OR null
     const shifts = await this.readJsonArray(this.shiftsPath);
     for (let i = 0; i < shifts.length; i++) {
@@ -105,6 +111,18 @@ export class Persistence {
       }
     }
     return result;
+  }
+
+  // -------- Config --------
+  async getMaxDailyHours() {      // returns max daily hours from config file for use in business layer validation.
+    const raw = await readFile(this.configPath, "utf-8");
+    const cfg = JSON.parse(raw);
+
+    if (typeof cfg.maxDailyHours !== "number") {
+    throw new Error("config.json missing maxDailyHours");
+    }
+
+    return cfg.maxDailyHours;
   }
 }
 

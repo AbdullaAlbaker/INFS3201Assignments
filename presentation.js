@@ -7,18 +7,20 @@ import { SchedulerService } from "./business.js";
 
 const prompt = promptSync({ sigint: true });        // Allow Ctrl-C to exit
 
-const service = new SchedulerService({
+const service = new SchedulerService({              // Inject file paths into service layer which will pass to persistence layer
   employeesPath: "./employees.json",
   shiftsPath: "./shifts.json",
   assignmentsPath: "./assignments.json",
+  configPath: "./config.json",
 });
 
 function showMenu() {                   // Display the menu options
   console.log("1) Show all employees");
-  console.log("2) Add new employee");
-  console.log("3) Assign employee to shift");
-  console.log("4) View employee schedule");
-  console.log("5) Exit");
+  console.log("2) Show all shifts");
+  console.log("3) Add new employee");
+  console.log("4) Assign employee to shift");
+  console.log("5) View employee schedule");
+  console.log("6) Exit");
 }
 
 function repeatChar(ch, n) {        // Return a string with the character ch repeated n times.
@@ -62,6 +64,45 @@ function printEmployeesTable(employees) {           // Print a table of employee
   console.log("");
 }
 
+function printShiftsTable(shifts) {   // Print a table of shifts with columns for shift ID, date, start time, and end time.
+  if (!shifts || shifts.length === 0) {
+    console.log("No shifts found.");
+    return;
+  }
+
+  // Determine widest date column (similar logic to employee name width)
+  let maxDateLen = 0;
+  for (let i = 0; i < shifts.length; i++) {
+    const s = shifts[i];
+    const date = s && s.date != null ? String(s.date) : "";
+    if (date.length > maxDateLen) maxDateLen = date.length;
+  }
+
+  let dateWidth = maxDateLen;
+  if (dateWidth < 10) dateWidth = 10; // minimum width for header alignment
+
+  console.log("");
+  console.log("Shift ID " + padRight("Date", dateWidth) + " Start     End");
+  console.log("-------- " + repeatChar("-", dateWidth) + " --------- ---------");
+
+  for (let i = 0; i < shifts.length; i++) {
+    const s = shifts[i];
+    const id = s && s.shiftId != null ? s.shiftId : "";
+    const date = s && s.date != null ? s.date : "";
+    const start = s && s.startTime != null ? s.startTime : "";
+    const end = s && s.endTime != null ? s.endTime : "";
+
+    console.log(
+      padRight(id, 8) + " " +
+      padRight(date, dateWidth) + " " +
+      padRight(start, 9) + " " +
+      end
+    );
+  }
+
+  console.log("");
+}
+
 function printSchedule(employee, shifts) {      // Print the schedule for an employee, showing the employee's name and phone number,
                                                 // and a table of their assigned shifts with columns for date, start time, end time, and shift ID.
   console.log("");
@@ -97,6 +138,12 @@ async function menuChoice(choice) {           // Handle the user's menu choice b
   }
 
   if (choice === "2") {
+    const shifts = await service.listShifts();
+    printShiftsTable(shifts);
+    return true;
+  }
+
+  if (choice === "3") {
     const name = prompt("Enter employee name: ");
     const phone = prompt("Enter phone number: ");
 
@@ -112,7 +159,7 @@ async function menuChoice(choice) {           // Handle the user's menu choice b
     return true;
   }
 
-  if (choice === "3") {
+  if (choice === "4") {
     const employeeId = prompt("Enter employee ID: ").trim();
     const shiftId = prompt("Enter shift ID: ").trim();
 
@@ -121,6 +168,7 @@ async function menuChoice(choice) {           // Handle the user's menu choice b
     if (!result.ok) {
       if (result.reason === "employee_not_exist") console.log("Employee does not exist");
       else if (result.reason === "shift_not_exist") console.log("Shift does not exist");
+      else if (result.reason === "daily_hours_exceeded") console.log("Employee exceeds maximum daily hours");
       else if (result.reason === "already_assigned") console.log("Employee already assigned to shift");
       else console.log("Assignment was not possible");
     } else {
@@ -131,7 +179,7 @@ async function menuChoice(choice) {           // Handle the user's menu choice b
     return true;
   }
 
-  if (choice === "4") {
+  if (choice === "5") {
     const employeeId = prompt("Enter employee ID: ").trim();
 
     const result = await service.getEmployeeSchedule(employeeId);
@@ -145,9 +193,9 @@ async function menuChoice(choice) {           // Handle the user's menu choice b
     return true;
   }
 
-  if (choice === "5") return false;
+  if (choice === "6") return false;
 
-  console.log("Invalid choice. Please enter a number from 1 to 5.");
+  console.log("Invalid choice. Please enter a number from 1 to 6.");
   console.log("");
   return true;
 }

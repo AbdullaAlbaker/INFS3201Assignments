@@ -11,13 +11,31 @@ function pad3(n) {                      // Pad a number to 3 digits with leading
   return String(n).padStart(3, "0");
 }
 
+function computeShiftDuration(startTime, endTime) {       // Compute shift duration in hours given start and end times in HH:MM format (e.g. "09:30" to "17:00" -> 7.5 hours)
+  // startTime/endTime format: HH:MM
+
+  const [sh, sm] = startTime.split(":");
+  const [eh, em] = endTime.split(":");
+
+  const startMinutes = Number(sh) * 60 + Number(sm);
+  const endMinutes = Number(eh) * 60 + Number(em);
+
+  const diffMinutes = endMinutes - startMinutes;
+
+  return diffMinutes / 60;
+}
+
 export class SchedulerService {                                 // service layer class that uses the persistence layer for data access
-  constructor({ employeesPath, shiftsPath, assignmentsPath }) {
-    this.db = new Persistence({ employeesPath, shiftsPath, assignmentsPath });      // inject file paths into persistence layer
+  constructor({ employeesPath, shiftsPath, assignmentsPath, configPath }) {
+    this.db = new Persistence({ employeesPath, shiftsPath, assignmentsPath, configPath });      // inject file paths into persistence layer
   }
 
   async listEmployees() {           // returns array of employee objects (empty array if none)
     return await this.db.listEmployees();
+  }
+
+  async listShifts() {           // returns array of shift objects (empty array if none)
+    return await this.db.listShifts();
   }
 
   async addEmployee(name, phone) {      // adds a new employee, returning the new employee ID (or reason for failure)
@@ -54,6 +72,36 @@ export class SchedulerService {                                 // service layer
     // Composite key rule (employeeId + shiftId unique)
     const exists = await this.db.assignmentExists(employeeId, shiftId);
     if (exists) return { ok: false, reason: "already_assigned" };
+
+        // ----- DAILY HOURS CHECK -----
+
+    const maxDailyHours = await this.db.getMaxDailyHours();
+
+    // get existing shifts for employee
+    const existingShifts = await this.db.listShiftsForEmployee(employeeId);
+
+    // calculate hours already scheduled on that same date
+    let hoursToday = 0;
+
+    for (let i = 0; i < existingShifts.length; i++) {
+      const s = existingShifts[i];
+
+      if (s.date === shift.date) {
+        hoursToday += computeShiftDuration(s.startTime, s.endTime);
+      }
+    }
+
+    // duration of the NEW shift
+    const newShiftHours = computeShiftDuration(
+      shift.startTime,
+      shift.endTime
+    );
+
+    const totalIfAssigned = hoursToday + newShiftHours;
+
+    if (totalIfAssigned > maxDailyHours) {
+      return { ok: false, reason: "daily_hours_exceeded" };
+    }
 
     await this.db.insertAssignment(employeeId, shiftId);
     return { ok: true };
