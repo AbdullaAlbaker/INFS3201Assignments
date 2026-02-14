@@ -1,19 +1,30 @@
 /**
  * Business logic layer: operations + rules.
  * NO console I/O and NO direct file access here.
+ * @module business
  */
+
 import { Persistence } from "./persistence.js";
 
 const employeeIdRe = /^E\d{3}$/;        // Employee IDs must be in the format "E" followed by 3 digits (e.g. "E007")
 const shiftIdRe = /^S\d{3}$/;           // Shift IDs must be in the format "S" followed by 3 digits (e.g. "S015")
 
-function pad3(n) {                      // Pad a number to 3 digits with leading zeros (e.g. 7 -> "007")
+/**
+ * Pads a number to 3 digits with leading zeros (e.g. 7 → "007")
+ * @param {number} n - Number to pad
+ * @returns {string} Padded 3-digit string
+ */
+function pad3(n) {
   return String(n).padStart(3, "0");
 }
 
-function computeShiftDuration(startTime, endTime) {       // Compute shift duration in hours given start and end times in HH:MM format (e.g. "09:30" to "17:00" -> 7.5 hours)
-  // startTime/endTime format: HH:MM
-
+/**
+ * Computes shift duration in hours given start and end times in "HH:MM" format.
+ * @param {string} startTime - Start time in "HH:MM" format
+ * @param {string} endTime - End time in "HH:MM" format
+ * @returns {number} Duration in hours (may include decimals, e.g. 7.5)
+ */
+function computeShiftDuration(startTime, endTime) {
   const [sh, sm] = startTime.split(":");
   const [eh, em] = endTime.split(":");
 
@@ -25,20 +36,47 @@ function computeShiftDuration(startTime, endTime) {       // Compute shift durat
   return diffMinutes / 60;
 }
 
-export class SchedulerService {                                 // service layer class that uses the persistence layer for data access
+/**
+ * Service layer class that coordinates employee-shift scheduling business rules.
+ * Uses the Persistence layer for all data access.
+ */
+export class SchedulerService {
+  /**
+   * @param {Object} config - Configuration object with file paths
+   * @param {string} config.employeesPath - Path to employees JSON file
+   * @param {string} config.shiftsPath - Path to shifts JSON file
+   * @param {string} config.assignmentsPath - Path to assignments JSON file
+   * @param {string} config.configPath - Path to configuration JSON file
+   */
   constructor({ employeesPath, shiftsPath, assignmentsPath, configPath }) {
-    this.db = new Persistence({ employeesPath, shiftsPath, assignmentsPath, configPath });      // inject file paths into persistence layer
+    this.db = new Persistence({ employeesPath, shiftsPath, assignmentsPath, configPath });
   }
 
-  async listEmployees() {           // returns array of employee objects (empty array if none)
+  /**
+   * Retrieves all employees.
+   * @returns {Promise<Object[]>} Array of employee objects (possibly empty)
+   */
+  async listEmployees() {
     return await this.db.listEmployees();
   }
 
-  async listShifts() {           // returns array of shift objects (empty array if none)
+  /**
+   * Retrieves all shifts.
+   * @returns {Promise<Object[]>} Array of shift objects (possibly empty)
+   */
+  async listShifts() {
     return await this.db.listShifts();
   }
 
-  async addEmployee(name, phone) {      // adds a new employee, returning the new employee ID (or reason for failure)
+  /**
+   * Adds a new employee and generates the next available employee ID.
+   * @param {string} name - Employee's full name
+   * @param {string} phone - Employee's phone number
+   * @returns {Promise<{ok: boolean, employeeId?: string, reason?: string}>}
+   *   Success: { ok: true, employeeId: string }
+   *   Failure: { ok: false, reason: string }
+   */
+  async addEmployee(name, phone) {
     if (typeof name !== "string" || name.trim().length === 0) {
       return { ok: false, reason: "name_empty" };
     }
@@ -58,8 +96,18 @@ export class SchedulerService {                                 // service layer
     return { ok: true, employeeId: nextId };
   }
 
-  async assignEmployeeToShift(employeeId, shiftId) {    // assigns employee to shift, returning true/false for success/failure (with reason for failure)
-    // “Referential integrity” checks (existence)
+  /**
+   * Assigns an employee to a shift, enforcing business rules:
+   * - employee and shift must exist
+   * - assignment must not already exist
+   * - daily hours limit must not be exceeded
+   * @param {string} employeeId - Format: E followed by 3 digits
+   * @param {string} shiftId - Format: S followed by 3 digits
+   * @returns {Promise<{ok: boolean, reason?: string}>}
+   *   Success: { ok: true }
+   *   Failure: { ok: false, reason: string }
+   */
+  async assignEmployeeToShift(employeeId, shiftId) {
     if (!employeeIdRe.test(employeeId)) return { ok: false, reason: "employee_not_exist" };
     if (!shiftIdRe.test(shiftId)) return { ok: false, reason: "shift_not_exist" };
 
@@ -69,34 +117,20 @@ export class SchedulerService {                                 // service layer
     const shift = await this.db.findShiftById(shiftId);
     if (!shift) return { ok: false, reason: "shift_not_exist" };
 
-    // Composite key rule (employeeId + shiftId unique)
     const exists = await this.db.assignmentExists(employeeId, shiftId);
     if (exists) return { ok: false, reason: "already_assigned" };
 
-        // ----- DAILY HOURS CHECK -----
-
     const maxDailyHours = await this.db.getMaxDailyHours();
-
-    // get existing shifts for employee
     const existingShifts = await this.db.listShiftsForEmployee(employeeId);
 
-    // calculate hours already scheduled on that same date
     let hoursToday = 0;
-
-    for (let i = 0; i < existingShifts.length; i++) {
-      const s = existingShifts[i];
-
+    for (const s of existingShifts) {
       if (s.date === shift.date) {
         hoursToday += computeShiftDuration(s.startTime, s.endTime);
       }
     }
 
-    // duration of the NEW shift
-    const newShiftHours = computeShiftDuration(
-      shift.startTime,
-      shift.endTime
-    );
-
+    const newShiftHours = computeShiftDuration(shift.startTime, shift.endTime);
     const totalIfAssigned = hoursToday + newShiftHours;
 
     if (totalIfAssigned > maxDailyHours) {
@@ -107,17 +141,27 @@ export class SchedulerService {                                 // service layer
     return { ok: true };
   }
 
-  async getEmployeeSchedule(employeeId) {       // returns { ok: true, employee: employeeObj, shifts: [shiftObj] } or { ok: false, reason: "employee_not_exist" }
+  /**
+   * Retrieves the schedule for a given employee, including sorted assigned shifts.
+   * @param {string} employeeId - Format: E followed by 3 digits
+   * @returns {Promise<{
+   *   ok: boolean,
+   *   employee?: Object,
+   *   shifts?: Object[],
+   *   reason?: string
+   * }>}
+   */
+  async getEmployeeSchedule(employeeId) {
     if (!employeeIdRe.test(employeeId)) return { ok: false, reason: "employee_not_exist" };
 
     const emp = await this.db.findEmployeeById(employeeId);
     if (!emp) return { ok: false, reason: "employee_not_exist" };
 
-    const shifts = await this.db.listShiftsForEmployee(employeeId);
+    let shifts = await this.db.listShiftsForEmployee(employeeId);
 
-    // Sort shifts by date+startTime (business-layer formatting for output ordering)
-    let swapped = true;
-    while (swapped) {
+    // Bubble sort by date + start time (stable and simple for small datasets)
+    let swapped;
+    do {
       swapped = false;
       for (let i = 0; i < shifts.length - 1; i++) {
         const a = shifts[i];
@@ -125,14 +169,12 @@ export class SchedulerService {                                 // service layer
         const keyA = a.date + " " + a.startTime;
         const keyB = b.date + " " + b.startTime;
         if (keyA > keyB) {
-          const t = shifts[i];
-          shifts[i] = shifts[i + 1];
-          shifts[i + 1] = t;
+          [shifts[i], shifts[i + 1]] = [shifts[i + 1], shifts[i]];
           swapped = true;
         }
       }
-    }
+    } while (swapped);
 
-    return { ok: true, employee: emp, shifts: shifts };
+    return { ok: true, employee: emp, shifts };
   }
 }
