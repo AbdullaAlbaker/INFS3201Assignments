@@ -18,5 +18,13 @@
   {
     "employeeId": "E007",
     "shiftId": "S002"
+  },
+  {
+    "employeeId": "E008",
+    "shiftId": "S001"
+  },
+  {
+    "employeeId": "E008",
+    "shiftId": "S003"
   }
 ]

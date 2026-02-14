@@ -33,5 +33,10 @@
     "employeeId": "E007",
     "name": "Kareem Abduljabbar",
     "phone": "33334050"
+  },
+  {
+    "employeeId": "E008",
+    "name": "Yabuki Jo",
+    "phone": "9791-1199"
   }
 ]
